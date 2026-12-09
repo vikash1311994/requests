@@ -18,7 +18,7 @@ from urllib3.util import Timeout as Urllib3Timeout
 
 import requests
 from requests.adapters import HTTPAdapter
-from requests.auth import HTTPDigestAuth, _basic_auth_str
+from requests.auth import HTTPDigestAuth, _basic_auth_str, _parse_digest_challenge
 from requests.compat import (
     JSONDecodeError,
     Morsel,
@@ -814,6 +814,40 @@ class TestRequests:
 
             r = requests.get(url, auth=auth)
             assert '"auth"' in r.request.headers["Authorization"]
+
+    def test_DIGESTAUTH_IGNORES_NON_DIGEST_CHALLENGE_WITH_DIGEST_IN_VALUE(self):
+        auth = HTTPDigestAuth("user", "pass")
+        req = requests.Request("GET", "http://example.com/", auth=auth).prepare()
+
+        r = requests.Response()
+        r.status_code = 401
+        r.headers["WWW-Authenticate"] = 'Basic realm="my-digest-service"'
+        r.request = req
+        r._content = b""
+        r._content_consumed = True
+
+        assert auth.handle_401(r) is r
+        assert auth._thread_local.chal == {}
+
+    def test_DIGESTAUTH_IGNORES_DIGEST_CHALLENGE_WITHOUT_REALM_OR_NONCE(self):
+        auth = HTTPDigestAuth("user", "pass")
+        req = requests.Request("GET", "http://example.com/", auth=auth).prepare()
+
+        r = requests.Response()
+        r.status_code = 401
+        r.headers["WWW-Authenticate"] = 'Digest realm="example.com"'
+        r.request = req
+        r._content = b""
+        r._content_consumed = True
+
+        assert auth.handle_401(r) is r
+
+    def test_DIGESTAUTH_PARSES_DIGEST_AFTER_ANOTHER_CHALLENGE(self):
+        challenge = _parse_digest_challenge(
+            'Basic realm="example", Digest realm="r", nonce="n"'
+        )
+
+        assert challenge == {"realm": "r", "nonce": "n"}
 
     def test_POSTBIN_GET_POST_FILES(self, httpbin):
         url = httpbin("post")

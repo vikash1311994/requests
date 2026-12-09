@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 CONTENT_TYPE_FORM_URLENCODED: Final = "application/x-www-form-urlencoded"
 CONTENT_TYPE_MULTI_PART: Final = "multipart/form-data"
 
+_DIGEST_CHALLENGE_RE: Final = re.compile(r"(?:^|,)\s*digest\s+", re.IGNORECASE)
+
 
 def _basic_auth_str(username: bytes | str, password: bytes | str) -> str:
     """Returns a Basic Auth string."""
@@ -119,6 +121,29 @@ class HTTPProxyAuth(HTTPBasicAuth):
     def __call__(self, r: PreparedRequest) -> PreparedRequest:
         r.headers["Proxy-Authorization"] = _basic_auth_str(self.username, self.password)
         return r
+
+
+def _parse_digest_challenge(header: str) -> dict[str, str | None] | None:
+    """Return the parameters of a Digest challenge from a WWW-Authenticate
+    header, or ``None`` when the header does not contain a usable one.
+
+    A challenge is only recognised at the start of the header or after the
+    comma that separates it from another challenge, and never inside a quoted
+    parameter value.  This prevents a non-Digest scheme whose parameter value
+    merely contains the word "digest" (for example
+    ``Basic realm="my-digest-service"``) from being treated as Digest.
+    """
+    match = _DIGEST_CHALLENGE_RE.search(header)
+    while match is not None and header.count('"', 0, match.start()) % 2:
+        match = _DIGEST_CHALLENGE_RE.search(header, match.end())
+    if match is None:
+        return None
+
+    challenge = parse_dict_header(header[match.end() :])
+    # realm and nonce are mandatory for Digest (RFC 7616, section 3.3).
+    if not challenge.get("realm") or not challenge.get("nonce"):
+        return None
+    return challenge
 
 
 class HTTPDigestAuth(AuthBase):
@@ -290,10 +315,14 @@ class HTTPDigestAuth(AuthBase):
                 seek(self._thread_local.pos)
         s_auth = r.headers.get("www-authenticate", "")
 
-        if "digest" in s_auth.lower() and self._thread_local.num_401_calls < 2:
+        if self._thread_local.num_401_calls < 2:
+            chal = _parse_digest_challenge(s_auth)
+        else:
+            chal = None
+
+        if chal is not None:
             self._thread_local.num_401_calls += 1
-            pat = re.compile(r"digest ", flags=re.IGNORECASE)
-            self._thread_local.chal = parse_dict_header(pat.sub("", s_auth, count=1))
+            self._thread_local.chal = chal
 
             # Consume content and release the original connection
             # to allow our new request to reuse the same one.
