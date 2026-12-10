@@ -338,6 +338,11 @@ class TestGuessFilename:
         assert result == value
         assert isinstance(result, expected_type)
 
+    @pytest.mark.parametrize("value", ("<stdin>", b"<stdin>", "stdin>", b"stdin>"))
+    def test_guess_filename_ignores_pseudo_filenames(self, value):
+        obj = type("Fake", (object,), {"name": value})()
+        assert guess_filename(obj) is None
+
 
 class TestExtractZippedPaths:
     @pytest.mark.parametrize(

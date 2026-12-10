@@ -283,8 +283,15 @@ def get_netrc_auth(
 def guess_filename(obj: Any) -> str | None:
     """Tries to guess the filename of the given object."""
     name = getattr(obj, "name", None)
-    if name and isinstance(name, (str, bytes)) and name[0] != "<" and name[-1] != ">":
-        return os.path.basename(name)  # type: ignore[return-value]  # urllib3 accepts bytes but types str only
+    if name and isinstance(name, (str, bytes)):
+        # Indexing a `bytes` name returns an int, so comparing single
+        # characters against "<"/">" never filtered bytes pseudo-filenames.
+        if isinstance(name, bytes):
+            is_pseudo_filename = name.startswith(b"<") or name.endswith(b">")
+        else:
+            is_pseudo_filename = name.startswith("<") or name.endswith(">")
+        if not is_pseudo_filename:
+            return os.path.basename(name)  # type: ignore[return-value]  # urllib3 accepts bytes but types str only
 
 
 def extract_zipped_paths(path: str) -> str:
